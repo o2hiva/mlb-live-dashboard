@@ -38,7 +38,7 @@ class J1Service(bp.J1Platform):
         if self._started:
             return
         self._started = True
-        self.start_background_refresh(data_s=3600, fixtures_s=900, odds_s=10800, results_s=3600, bootstrap=True)
+        self.start_background_refresh(data_s=3600, fixtures_s=900, odds_s=10800, results_s=3600, kalshi_s=900, bootstrap=True)
         log.info("j1 service started (data dir %s)", self.dir)
 
     # The embedded J1 file still carries the Bundesliga / Championship backtest sentences ("351 matches") in two messages. J1 has NOT been
