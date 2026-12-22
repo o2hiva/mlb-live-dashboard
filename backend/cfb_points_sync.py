@@ -198,6 +198,37 @@ def pick_posted_total(game: dict, preferred_providers: list = PREFERRED_PROVIDER
     return None
 
 
+LAST_REGULAR_WEEK = 16   # regular-season weeks run 1..16 at most; anything later is bowl / playoff time (CFBD seasonType "postseason")
+
+
+def get_postseason_games(year: int) -> list[dict]:
+    """Every bowl and College Football Playoff game of the season (CFBD seasonType=postseason, all postseason weeks in one call)."""
+    return _cfbd_get("/games", {"year": year, "seasonType": "postseason"})
+
+
+def get_postseason_lines(year: int) -> list[dict]:
+    return _cfbd_get("/lines", {"year": year, "seasonType": "postseason"})
+
+
+def pick_postseason_slate(games: list[dict], now=None) -> list[dict]:
+    """The games the tab should show during bowl season: everything not finished, plus games finished in the last 2 days (their final
+    score still shows), oldest first.  A team can only be listed once (CfbGame's key is the team), so a playoff team keeps its earliest
+    listed game - once a round is more than 2 days old it drops out and the team's next round takes its place."""
+    now = now or datetime.utcnow()
+    keep = []
+    for g in games or []:
+        sd = g.get("startDate")
+        try:
+            kick = datetime.strptime(str(sd)[:19], "%Y-%m-%dT%H:%M:%S") if sd else None
+        except Exception:
+            kick = None
+        if g.get("completed") and kick is not None and now - kick > timedelta(days=2):
+            continue
+        keep.append((kick or datetime.max, g))
+    keep.sort(key=lambda x: x[0])
+    return [g for _, g in keep]
+
+
 def refresh_cfb_scores_if_stale(db, season: int, week: int, games, min_minutes: int = 90) -> dict:
     """Score-only refresh used by /api/cfb/games: if any of this week's games
     kicked off 3+ hours ago and has no saved final yet, re-fetch ONE CFBD
@@ -239,7 +270,13 @@ def refresh_cfb_scores_if_stale(db, season: int, week: int, games, min_minutes: 
             chk.value = now.strftime("%Y-%m-%dT%H:%M:%S")
         db.commit()   # stamp first so a failing fetch is not retried on every page load
         wanted = {str(g.game_id) for g in games}
-        for game in get_week_games(season, week):
+        fetched = list(get_week_games(season, week)) if week <= LAST_REGULAR_WEEK else []
+        if week > LAST_REGULAR_WEEK or not ({str(x.get("id")) for x in fetched} & wanted):
+            try:
+                fetched += get_postseason_games(season)       # bowl / playoff games are not in any regular-season week
+            except Exception:
+                log.exception("CFB postseason score fetch failed")
+        for game in fetched:
             gid = str(game.get("id"))
             if gid in wanted and game.get("completed") and game.get("homePoints") is not None and game.get("awayPoints") is not None:
                 scores[gid] = {"home": game["homePoints"], "away": game["awayPoints"]}
@@ -353,7 +390,7 @@ def refresh_cfb_points_stats(season: int, current_week: int) -> dict:
                             .distinct().all()
         }
 
-        for week in range(1, current_week + 1):
+        for week in range(1, min(current_week, LAST_REGULAR_WEEK) + 1):
             is_current = (week == current_week)
 
             if not is_current and week in cached_weeks:
@@ -415,6 +452,24 @@ def refresh_cfb_points_stats(season: int, current_week: int) -> dict:
                     db.add(CfbWeekTeamStat(season=season, week=week, team=team, **wtotals))
                 db.flush()
 
+        # Bowl season: the regular season is over, so a regular-season week has no games.  Show the bowl / playoff slate instead
+        # (team stats stay the regular-season totals built above).
+        post_lines: dict = {}
+        if current_week > LAST_REGULAR_WEEK or (not this_week_games and current_week >= 14):
+            try:
+                this_week_games = pick_postseason_slate(get_postseason_games(season))
+                try:
+                    for lg in get_postseason_lines(season):
+                        post_lines[lg.get("id")] = lg
+                except requests.exceptions.RequestException as e:
+                    log.exception("Failed to fetch CFB postseason lines")
+                    errors.append(f"CFBD postseason lines fetch failed: {type(e).__name__} {e}")
+                if this_week_games:
+                    errors.append(f"bowl / playoff season: showing {len(this_week_games)} postseason game(s)")
+            except requests.exceptions.RequestException as e:
+                log.exception("Failed to fetch CFB postseason games")
+                errors.append(f"CFBD postseason fetch failed: {type(e).__name__} {e}")
+
         db.query(CfbTeamPointsStat).delete()
         for team, totals in team_totals.items():
             db.add(CfbTeamPointsStat(
@@ -445,10 +500,11 @@ def refresh_cfb_points_stats(season: int, current_week: int) -> dict:
             # A fetch failure here never blocks the rest of the refresh -
             # every game's spread fields simply come back null/untrusted
             # (the points/moneyline predictions are unaffected).
-            line_games_by_id: dict = {}
+            line_games_by_id: dict = dict(post_lines)
             try:
-                for line_game in get_week_lines(season, current_week):
-                    line_games_by_id[line_game.get("id")] = line_game
+                if not post_lines:
+                    for line_game in get_week_lines(season, current_week):
+                        line_games_by_id[line_game.get("id")] = line_game
             except requests.exceptions.RequestException as e:
                 log.exception("Failed to fetch CFB week %s real spread lines", current_week)
                 errors.append(f"CFBD week {current_week} spread lines fetch failed: {type(e).__name__} {e}")
