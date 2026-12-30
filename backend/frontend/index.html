@@ -804,6 +804,10 @@
         <input id="kelly-input" type="number" step="0.5" min="0" onchange="saveBetTrackerSettings()" />
       </div>
       <div class="settings-field">
+        <label for="model-weight-input">Model weight (%) - trust in model vs market</label>
+        <input id="model-weight-input" type="number" step="5" min="0" max="100" onchange="saveBetTrackerSettings()" />
+      </div>
+      <div class="settings-field">
         <label for="max-bet-input">Maximum bet ($) - 10% of bankroll</label>
         <input id="max-bet-input" type="number" readonly style="opacity:0.85; cursor:default;" />
       </div>
@@ -835,7 +839,7 @@
       </div>
     </div>
     <div class="settings-hint" id="market-book-hint"></div>
-    <div class="settings-hint">Bets scale linearly with edge (Kelly fraction (p - m) / (1 - m)) from the minimum bet at a 2-point edge or less up to the maximum bet at a 20-point edge or more. The maximum is 10% of your total bankroll and updates as balances change. Any positive edge bets at least the minimum.</div>
+    <div class="settings-hint">Model weight shrinks every edge toward the market before sizing (30% = a 20-point model edge is sized like a 6-point edge; 100% = trust the model fully). Then bets scale linearly from the minimum bet at a 2-point edge or less up to the maximum bet at a 20-point edge or more. The maximum is 10% of your total bankroll. Any positive edge bets at least the minimum.</div>
 
     <h2 style="margin-top:32px;">Hit Rates</h2>
     <div class="platform-grid" id="hit-rate-boxes">Loading...</div>
@@ -1160,6 +1164,7 @@
   // without an extra round-trip on every row.
   let currentBankroll = 0;
   let currentMinBet = 5;
+  let currentModelWeight = 0.3;   // 0-1: bets are sized from market + weight x (model - market), because big model edges have not paid off
   const MAX_BET_FRACTION = 0.10;   // maximum bet = 10% of total bankroll
   function currentMaxBet() { return Math.max(currentMinBet, currentBankroll * MAX_BET_FRACTION); }
   function refreshMaxBetBox() {
@@ -1173,6 +1178,7 @@
       const data = await res.json();
       currentBankroll = data.bankroll || 0;
       currentMinBet = data.min_bet != null ? data.min_bet : 5;
+      currentModelWeight = data.model_weight != null ? data.model_weight : 0.3;
       refreshMaxBetBox();
     } catch (e) {
       // Keep whatever we had before - Hits wagers just won't reflect
@@ -1226,8 +1232,9 @@
     if (modelProb == null || marketPct == null || isNaN(marketPct)) return 0;
     const m = marketPct / 100;
     if (m <= 0 || m >= 1) return 0;
-    const edge = (modelProb - m) / (1 - m);
-    if (!(edge > 0)) return 0;
+    const rawEdge = (modelProb - m) / (1 - m);
+    if (!(rawEdge > 0)) return 0;
+    const edge = rawEdge * currentModelWeight;                  // same as sizing from market + weight x (model - market)
     // Minimum-bet sizing: the Kelly fraction of a 1-point edge at a 50% market (0.01 / 0.5 = 0.02) bets exactly currentMinBet;
     // everything else scales in proportion to its own Kelly fraction, never below the minimum.
     // Sizing runs from the minimum bet (edge <= 2 points of Kelly fraction) up to the maximum bet (10% of bankroll) at a
@@ -4006,6 +4013,8 @@
         document.getElementById(`${name}-input`).value = data[`${name}_balance`] ?? 0;
       });
       document.getElementById("kelly-input").value = data.min_bet != null ? data.min_bet : 5;
+      document.getElementById("model-weight-input").value = Math.round((data.model_weight != null ? data.model_weight : 0.3) * 100);
+      currentModelWeight = data.model_weight != null ? data.model_weight : 0.3;
       if (data.market_book && BOOK_NAMES[data.market_book]) { marketBook = data.market_book; try { localStorage.setItem("marketBook", marketBook); } catch (e) {} }
       renderBookPicks();
       document.getElementById("bankroll-total").textContent =
@@ -4021,7 +4030,9 @@
 
   async function saveBetTrackerSettings() {
     updateBankrollTotalDisplay(); // instant feedback before the round-trip completes
-    const payload = { min_bet: Math.max(0, parseFloat(document.getElementById("kelly-input").value) || 0) };
+    const mwRaw = parseFloat(document.getElementById("model-weight-input").value);
+    const payload = { min_bet: Math.max(0, parseFloat(document.getElementById("kelly-input").value) || 0),
+                      model_weight: Math.min(1, Math.max(0, isNaN(mwRaw) ? 30 : mwRaw) / 100) };
     PLATFORM_FIELDS.forEach(name => {
       payload[`${name}_balance`] = parseFloat(document.getElementById(`${name}-input`).value) || 0;
     });
@@ -4039,6 +4050,7 @@
       // Keep the Hits tab's wager sizing in sync with whatever was just saved.
       currentBankroll = data.bankroll || 0;
       currentMinBet = data.min_bet != null ? data.min_bet : currentMinBet;
+      currentModelWeight = data.model_weight != null ? data.model_weight : currentModelWeight;
       refreshMaxBetBox();
       Object.keys(hitsDataCache).forEach(gamePk => rerenderHits(Number(gamePk)));
     } catch (e) {

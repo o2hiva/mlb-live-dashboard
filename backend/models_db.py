@@ -189,6 +189,7 @@ class BetTrackerSettings(Base):
     id = Column(Integer, primary_key=True)
     bankroll = Column(Float, default=0.0)
     kelly_percent = Column(Float, default=25.0)  # legacy (no longer used for sizing; kept so old rows/clients keep working)
+    model_weight = Column(Float, default=0.3)    # how much of the model-vs-market gap is trusted when sizing bets (0-1); see index.html kellyWagerAmount
     min_bet = Column(Float, default=5.0)         # smallest wager, in dollars; Kelly scales bets up from here (see index.html kellyWagerAmount)
     kalshi_balance = Column(Float, default=0.0)
     westgate_balance = Column(Float, default=0.0)

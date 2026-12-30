@@ -45,6 +45,7 @@ def _ensure_column(table: str, column: str, sql_type: str):
 
 
 _ensure_column("bet_tracker_settings", "min_bet", "FLOAT DEFAULT 5")
+_ensure_column("bet_tracker_settings", "model_weight", "FLOAT DEFAULT 0.3")
 _ensure_column("games", "game_datetime_utc", "VARCHAR")
 _ensure_column("games", "home_lineup_confirmed", "BOOLEAN DEFAULT FALSE")
 _ensure_column("games", "away_lineup_confirmed", "BOOLEAN DEFAULT FALSE")
@@ -2948,6 +2949,7 @@ def get_bet_tracker_settings(db: Session = Depends(get_db)):
         "bankroll": settings.bankroll,
         "kelly_percent": settings.kelly_percent,
         "min_bet": _min_bet_of(settings),
+        "model_weight": _model_weight_of(settings),
         "kalshi_balance": settings.kalshi_balance,
         "westgate_balance": getattr(settings, "westgate_balance", 0.0) or 0.0,
         "market_book": getattr(settings, "market_book", None) or "kalshi",
@@ -2958,6 +2960,11 @@ def get_bet_tracker_settings(db: Session = Depends(get_db)):
     }
 
 
+def _model_weight_of(settings):
+    v = getattr(settings, "model_weight", None)
+    return 0.3 if v is None else v
+
+
 def _min_bet_of(settings):
     v = getattr(settings, "min_bet", None)
     return 5.0 if v is None else v
@@ -2966,6 +2973,7 @@ def _min_bet_of(settings):
 class BetTrackerSettingsUpdate(BaseModel):
     kelly_percent: float | None = None
     min_bet: float | None = None
+    model_weight: float | None = None
     kalshi_balance: float | None = None
     westgate_balance: float | None = None
     market_book: str | None = None
@@ -2993,6 +3001,8 @@ def update_bet_tracker_settings(update: BetTrackerSettingsUpdate, db: Session = 
         settings.kelly_percent = update.kelly_percent
     if update.min_bet is not None and hasattr(settings, "min_bet"):
         settings.min_bet = max(0.0, update.min_bet)
+    if update.model_weight is not None and hasattr(settings, "model_weight"):
+        settings.model_weight = min(1.0, max(0.0, update.model_weight))
     if update.kalshi_balance is not None:
         settings.kalshi_balance = update.kalshi_balance
     if update.westgate_balance is not None:
@@ -3020,6 +3030,7 @@ def update_bet_tracker_settings(update: BetTrackerSettingsUpdate, db: Session = 
         "bankroll": settings.bankroll,
         "kelly_percent": settings.kelly_percent,
         "min_bet": _min_bet_of(settings),
+        "model_weight": _model_weight_of(settings),
         "kalshi_balance": settings.kalshi_balance,
         "westgate_balance": getattr(settings, "westgate_balance", 0.0) or 0.0,
         "market_book": getattr(settings, "market_book", None) or "kalshi",
