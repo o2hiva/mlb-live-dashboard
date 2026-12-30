@@ -843,6 +843,10 @@
     <h2 style="margin-top:32px;">Hit rates by bet type</h2>
     <div class="platform-grid" id="bet-type-hit-rate-boxes">Loading...</div>
 
+    <h2 style="margin-top:32px;">Hit rate by edge</h2>
+    <div class="settings-hint">Graded bets grouped by the edge the model showed when tracked (Kelly fraction = (model - market) / (1 - market)). "Model said" is the average win probability the model gave; "Actual" is how often those bets really won. If Actual sits well below Model said in the big-edge rows, the model is overconfident there.</div>
+    <div id="edge-hit-rate-table">Loading...</div>
+
     <h2 style="margin-top:32px;">Hit Rates by Month</h2>
     <div id="monthly-hit-rate-table">Loading...</div>
 
@@ -3487,6 +3491,43 @@
   }
 
   // Second "Hit rates by bet type" group: the individual props.
+  // Calibration by edge size: does a "big edge" bet win as often as the model says?
+  function renderEdgeHitRateTable(bets) {
+    const container = document.getElementById("edge-hit-rate-table");
+    if (!container) return;
+    const BUCKETS = [[0, 5, "0-5 pts"], [5, 10, "5-10 pts"], [10, 15, "10-15 pts"], [15, 25, "15-25 pts"], [25, 40, "25-40 pts"], [40, Infinity, "40+ pts"]];
+    const rows = BUCKETS.map(([lo, hi, label]) => ({ lo, hi, label, n: 0, wins: 0, modelSum: 0, mktSum: 0, staked: 0, pl: 0 }));
+    for (const b of bets) {
+      if (!b.resolved || b.model_probability == null || b.market_probability == null) continue;
+      if (b.result !== "win" && b.result !== "loss") continue;            // pushes carry no information about calibration
+      const m = b.market_probability / 100;
+      if (!(m > 0 && m < 1)) continue;
+      const edge = (b.model_probability - m) / (1 - m) * 100;
+      if (!(edge >= 0)) continue;
+      const r = rows.find(x => edge >= x.lo && edge < x.hi);
+      if (!r) continue;
+      r.n++; r.modelSum += b.model_probability; r.mktSum += m;
+      if (b.result === "win") r.wins++;
+      const pl = betProfitLoss(b);
+      if (pl != null && b.wager) { r.staked += b.wager; r.pl += pl; }
+    }
+    const used = rows.filter(r => r.n);
+    if (!used.length) { container.innerHTML = `<div class="settings-hint">No graded bets with a recorded model probability yet.</div>`; return; }
+    const pct = x => (x * 100).toFixed(1) + "%";
+    const th = "text-align:right; padding:4px 10px; opacity:0.7; font-weight:500;";
+    const td = "text-align:right; padding:4px 10px;";
+    let html = `<table style="border-collapse:collapse; font-size:0.9rem;"><thead><tr><th style="${th} text-align:left;">Edge</th><th style="${th}">Bets</th><th style="${th}">Model said</th><th style="${th}">Market said</th><th style="${th}">Actual</th><th style="${th}">Actual - model</th><th style="${th}">ROI</th></tr></thead><tbody>`;
+    for (const r of used) {
+      const model = r.modelSum / r.n, mkt = r.mktSum / r.n, act = r.wins / r.n, gap = act - model;
+      const se = Math.sqrt(model * (1 - model) / r.n);
+      const flag = r.n >= 20 && gap < -1.5 * se ? "color:#e5484d;" : (r.n >= 20 && gap > 1.5 * se ? "color:#30a46c;" : "");
+      const roi = r.staked > 0 ? ((r.pl / r.staked) * 100).toFixed(1) + "%" : "-";
+      html += `<tr style="border-top:1px solid rgba(255,255,255,0.08);"><td style="${td} text-align:left;">${r.label}</td><td style="${td}">${r.n}</td><td style="${td}">${pct(model)}</td><td style="${td}">${pct(mkt)}</td><td style="${td}">${pct(act)}</td><td style="${td}${flag}">${gap >= 0 ? "+" : ""}${(gap * 100).toFixed(1)} pts</td><td style="${td}">${roi}</td></tr>`;
+    }
+    html += `</tbody></table><div class="settings-hint">Red / green = the gap is more than 1.5 standard errors (needs 20+ bets in the row). Rows with few bets are mostly noise.</div>`;
+    container.innerHTML = html;
+  }
+
   function renderBetTypeHitRateBoxes(bets) {
     const container = document.getElementById("bet-type-hit-rate-boxes");
     let html = "";
@@ -3688,6 +3729,7 @@
       const bets = await res.json();
       renderHitRateBoxes(bets);
       renderBetTypeHitRateBoxes(bets);
+      renderEdgeHitRateTable(bets);
       renderMonthlyHitRateTable(bets);
       renderWeeklyHitRateTable(bets);
       if (!bets.length) {
