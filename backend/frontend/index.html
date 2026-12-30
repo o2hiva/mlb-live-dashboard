@@ -845,7 +845,9 @@
 
     <h2 style="margin-top:32px;">Hit rate by edge</h2>
     <div class="settings-hint">Graded bets grouped by the edge the model showed when tracked (Kelly fraction = (model - market) / (1 - market)). "Model said" is the average win probability the model gave; "Actual" is how often those bets really won. If Actual sits well below Model said in the big-edge rows, the model is overconfident there.</div>
+    <div style="margin:8px 0;"><label for="edge-sport-select" style="margin-right:8px;">Sport</label><select id="edge-sport-select" onchange="renderEdgeHitRateTable()" style="background:var(--card); color:var(--text); border:1px solid rgba(255,255,255,0.15); border-radius:6px; padding:4px 8px;"><option value="all">All sports</option></select></div>
     <div id="edge-hit-rate-table">Loading...</div>
+    <div id="edge-sport-summary"></div>
 
     <h2 style="margin-top:32px;">Hit Rates by Month</h2>
     <div id="monthly-hit-rate-table">Loading...</div>
@@ -3491,44 +3493,98 @@
   }
 
   // Second "Hit rates by bet type" group: the individual props.
-  // Calibration by edge size: does a "big edge" bet win as often as the model says?
+  // Calibration by edge size: does a "big edge" bet win as often as the model says?  Filterable by sport.
+  let edgeBetsCache = [];
+  function betSportOf(b) {
+    for (const cat of SPORT_CATEGORIES) if (cat.filter(b)) return cat.label;
+    const m = manualInfo(b);
+    return m && m.sport ? m.sport : "Other";
+  }
+  function edgeInfoOf(b) {
+    if (!b.resolved || b.model_probability == null || b.market_probability == null) return null;
+    if (b.result !== "win" && b.result !== "loss") return null;              // pushes carry no information about calibration
+    const m = b.market_probability / 100;
+    if (!(m > 0 && m < 1)) return null;
+    let mp = b.model_probability;
+    if (mp > 1) mp = mp / 100;                                               // hand-entered bets used to be saved as a percent (70) instead of a fraction (0.70)
+    if (!(mp > 0 && mp <= 1)) return null;
+    const edge = (mp - m) / (1 - m) * 100;
+    return edge >= 0 ? { mp, m, edge } : null;
+  }
   function renderEdgeHitRateTable(bets) {
+    if (bets) edgeBetsCache = bets;
     const container = document.getElementById("edge-hit-rate-table");
-    if (!container) return;
-    const BUCKETS = [[0, 5, "0-5 pts"], [5, 10, "5-10 pts"], [10, 15, "10-15 pts"], [15, 25, "15-25 pts"], [25, 40, "25-40 pts"], [40, Infinity, "40+ pts"]];
-    const rows = BUCKETS.map(([lo, hi, label]) => ({ lo, hi, label, n: 0, wins: 0, modelSum: 0, mktSum: 0, staked: 0, pl: 0 }));
-    for (const b of bets) {
-      if (!b.resolved || b.model_probability == null || b.market_probability == null) continue;
-      if (b.result !== "win" && b.result !== "loss") continue;            // pushes carry no information about calibration
-      const m = b.market_probability / 100;
-      if (!(m > 0 && m < 1)) continue;
-      let mp = b.model_probability;
-      if (mp > 1) mp = mp / 100;                       // hand-entered bets used to be saved as a percent (70) instead of a fraction (0.70)
-      if (!(mp > 0 && mp <= 1)) continue;
-      const edge = (mp - m) / (1 - m) * 100;
-      if (!(edge >= 0)) continue;
-      const r = rows.find(x => edge >= x.lo && edge < x.hi);
-      if (!r) continue;
-      r.n++; r.modelSum += mp; r.mktSum += m;
-      if (b.result === "win") r.wins++;
-      const pl = betProfitLoss(b);
-      if (pl != null && b.wager) { r.staked += b.wager; r.pl += pl; }
-    }
-    const used = rows.filter(r => r.n);
-    if (!used.length) { container.innerHTML = `<div class="settings-hint">No graded bets with a recorded model probability yet.</div>`; return; }
+    const summary = document.getElementById("edge-sport-summary");
+    const sel = document.getElementById("edge-sport-select");
+    if (!container || !sel) return;
+    const sports = [...new Set(edgeBetsCache.filter(b => edgeInfoOf(b)).map(betSportOf))].sort();
+    const want = sel.value || "all";
+    sel.innerHTML = `<option value="all">All sports</option>` + sports.map(x => `<option value="${x}"${x === want ? " selected" : ""}>${x}</option>`).join("");
+    if (want !== "all" && !sports.includes(want)) sel.value = "all";
+    const pickSport = sel.value || "all";
     const pct = x => (x * 100).toFixed(1) + "%";
     const th = "text-align:right; padding:4px 10px; opacity:0.7; font-weight:500;";
     const td = "text-align:right; padding:4px 10px;";
-    let html = `<table style="border-collapse:collapse; font-size:0.9rem;"><thead><tr><th style="${th} text-align:left;">Edge</th><th style="${th}">Bets</th><th style="${th}">Model said</th><th style="${th}">Market said</th><th style="${th}">Actual</th><th style="${th}">Actual - model</th><th style="${th}">ROI</th></tr></thead><tbody>`;
-    for (const r of used) {
-      const model = r.modelSum / r.n, mkt = r.mktSum / r.n, act = r.wins / r.n, gap = act - model;
-      const se = Math.sqrt(model * (1 - model) / r.n);
-      const flag = r.n >= 20 && gap < -1.5 * se ? "color:#e5484d;" : (r.n >= 20 && gap > 1.5 * se ? "color:#30a46c;" : "");
-      const roi = r.staked > 0 ? ((r.pl / r.staked) * 100).toFixed(1) + "%" : "-";
-      html += `<tr style="border-top:1px solid rgba(255,255,255,0.08);"><td style="${td} text-align:left;">${r.label}</td><td style="${td}">${r.n}</td><td style="${td}">${pct(model)}</td><td style="${td}">${pct(mkt)}</td><td style="${td}">${pct(act)}</td><td style="${td}${flag}">${gap >= 0 ? "+" : ""}${(gap * 100).toFixed(1)} pts</td><td style="${td}">${roi}</td></tr>`;
+    const flagOf = (n, model, act) => {
+      const se = Math.sqrt(model * (1 - model) / n), gap = act - model;
+      return n >= 20 && gap < -1.5 * se ? "color:#e5484d;" : (n >= 20 && gap > 1.5 * se ? "color:#30a46c;" : "");
+    };
+    const gapTxt = (model, act) => (act - model >= 0 ? "+" : "") + ((act - model) * 100).toFixed(1) + " pts";
+    const roiTxt = r => r.staked > 0 ? ((r.pl / r.staked) * 100).toFixed(1) + "%" : "-";
+    const blank = (extra) => Object.assign({ n: 0, wins: 0, modelSum: 0, mktSum: 0, staked: 0, pl: 0 }, extra || {});
+    const add = (r, b, e) => {
+      r.n++; r.modelSum += e.mp; r.mktSum += e.m;
+      if (b.result === "win") r.wins++;
+      const pl = betProfitLoss(b);
+      if (pl != null && b.wager) { r.staked += b.wager; r.pl += pl; }
+    };
+
+    // ---- by edge size (for the chosen sport)
+    const BUCKETS = [[0, 5, "0-5 pts"], [5, 10, "5-10 pts"], [10, 15, "10-15 pts"], [15, 25, "15-25 pts"], [25, 40, "25-40 pts"], [40, Infinity, "40+ pts"]];
+    const rows = BUCKETS.map(([lo, hi, label]) => blank({ lo, hi, label }));
+    for (const b of edgeBetsCache) {
+      const e = edgeInfoOf(b);
+      if (!e || (pickSport !== "all" && betSportOf(b) !== pickSport)) continue;
+      const r = rows.find(x => e.edge >= x.lo && e.edge < x.hi);
+      if (r) add(r, b, e);
     }
-    html += `</tbody></table><div class="settings-hint">Red / green = the gap is more than 1.5 standard errors (needs 20+ bets in the row). Rows with few bets are mostly noise.</div>`;
-    container.innerHTML = html;
+    const used = rows.filter(r => r.n);
+    if (!used.length) container.innerHTML = `<div class="settings-hint">No graded bets with a recorded model probability yet.</div>`;
+    else {
+      let html = `<table style="border-collapse:collapse; font-size:0.9rem;"><thead><tr><th style="${th} text-align:left;">Edge</th><th style="${th}">Bets</th><th style="${th}">Model said</th><th style="${th}">Market said</th><th style="${th}">Actual</th><th style="${th}">Actual - model</th><th style="${th}">ROI</th></tr></thead><tbody>`;
+      for (const r of used) {
+        const model = r.modelSum / r.n, mkt = r.mktSum / r.n, act = r.wins / r.n;
+        html += `<tr style="border-top:1px solid rgba(255,255,255,0.08);"><td style="${td} text-align:left;">${r.label}</td><td style="${td}">${r.n}</td><td style="${td}">${pct(model)}</td><td style="${td}">${pct(mkt)}</td><td style="${td}">${pct(act)}</td><td style="${td}${flagOf(r.n, model, act)}">${gapTxt(model, act)}</td><td style="${td}">${roiTxt(r)}</td></tr>`;
+      }
+      container.innerHTML = html + `</tbody></table><div class="settings-hint">Red / green = the gap is more than 1.5 standard errors (needs 20+ bets in the row). Rows with few bets are mostly noise.</div>`;
+    }
+
+    // ---- by sport (bets with a 10+ point edge, the ones that get the big wagers) and all edges
+    if (summary) {
+      const bySport = {};
+      for (const b of edgeBetsCache) {
+        const e = edgeInfoOf(b);
+        if (!e) continue;
+        const k = betSportOf(b);
+        const o = bySport[k] || (bySport[k] = { all: blank(), big: blank() });
+        add(o.all, b, e);
+        if (e.edge >= 10) add(o.big, b, e);
+      }
+      const keys = Object.keys(bySport).sort((a, b) => bySport[b].all.n - bySport[a].all.n);
+      if (!keys.length) { summary.innerHTML = ""; return; }
+      let html = `<table style="border-collapse:collapse; font-size:0.9rem; margin-top:12px;"><thead><tr><th style="${th} text-align:left;">Sport</th><th style="${th}">All bets</th><th style="${th}">Actual vs model</th><th style="${th}">10+ pt edge bets</th><th style="${th}">Model said</th><th style="${th}">Market said</th><th style="${th}">Actual</th><th style="${th}">Actual - model</th><th style="${th}">ROI</th></tr></thead><tbody>`;
+      for (const k of keys) {
+        const a = bySport[k].all, g = bySport[k].big;
+        const am = a.modelSum / a.n, aa = a.wins / a.n;
+        let big = `<td style="${td}">${g.n}</td><td style="${td}" colspan="5">-</td>`;
+        if (g.n) {
+          const gm = g.modelSum / g.n, gk = g.mktSum / g.n, ga = g.wins / g.n;
+          big = `<td style="${td}">${g.n}</td><td style="${td}">${pct(gm)}</td><td style="${td}">${pct(gk)}</td><td style="${td}">${pct(ga)}</td><td style="${td}${flagOf(g.n, gm, ga)}">${gapTxt(gm, ga)}</td><td style="${td}">${roiTxt(g)}</td>`;
+        }
+        html += `<tr style="border-top:1px solid rgba(255,255,255,0.08);"><td style="${td} text-align:left;">${k}</td><td style="${td}">${a.n}</td><td style="${td}${flagOf(a.n, am, aa)}">${gapTxt(am, aa)}</td>${big}</tr>`;
+      }
+      summary.innerHTML = `<div class="settings-hint" style="margin-top:14px;">By sport</div>` + html + `</tbody></table>`;
+    }
   }
 
   function renderBetTypeHitRateBoxes(bets) {
