@@ -3187,6 +3187,7 @@ def list_tracked_bets(db: Session = Depends(get_db)):
             "line": r.line if r.line is not None else r.hits_threshold,
             "yn": r.yn,
             "market_probability": r.market_probability,
+            "model_probability": r.model_probability,
             "wager": r.wager,
             "potential_profit": r.potential_profit,
             "placed_at": r.placed_at.isoformat(),
