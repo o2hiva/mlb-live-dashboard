@@ -3502,11 +3502,14 @@
       if (b.result !== "win" && b.result !== "loss") continue;            // pushes carry no information about calibration
       const m = b.market_probability / 100;
       if (!(m > 0 && m < 1)) continue;
-      const edge = (b.model_probability - m) / (1 - m) * 100;
+      let mp = b.model_probability;
+      if (mp > 1) mp = mp / 100;                       // hand-entered bets used to be saved as a percent (70) instead of a fraction (0.70)
+      if (!(mp > 0 && mp <= 1)) continue;
+      const edge = (mp - m) / (1 - m) * 100;
       if (!(edge >= 0)) continue;
       const r = rows.find(x => edge >= x.lo && edge < x.hi);
       if (!r) continue;
-      r.n++; r.modelSum += b.model_probability; r.mktSum += m;
+      r.n++; r.modelSum += mp; r.mktSum += m;
       if (b.result === "win") r.wins++;
       const pl = betProfitLoss(b);
       if (pl != null && b.wager) { r.staked += b.wager; r.pl += pl; }
@@ -3870,7 +3873,7 @@
       game_pk: null, bet_type: "manual|" + sport + "|" + mtype, batter_name: label,
       team_side: document.getElementById("mb-matchup").value.trim() || "Manual entry",
       line: num("mb-line"), yn: document.getElementById("mb-yn").value,
-      model_probability: num("mb-model"), market_probability: Math.round(pct * 100) / 100,
+      model_probability: num("mb-model") != null ? num("mb-model") / 100 : null, market_probability: Math.round(pct * 100) / 100,
       wager: wager, potential_profit: profit != null ? Math.round(profit * 100) / 100 : null,
       placed_at: d ? d + "T12:00:00" : null
     };
