@@ -318,6 +318,23 @@ class TrackedBet(Base):
     # the frontend was left thinking the bet was tracked when it wasn't.
     external_player_id = Column(String, nullable=True)
 
+    # Set when this bet is a leg of a parlay (see Parlay below).  Legs are graded like any other bet but are shown under their
+    # parlay, not in the single-bet list or the single-bet hit-rate / profit tables.
+    parlay_id = Column(Integer, nullable=True, index=True)
+
+
+class Parlay(Base):
+    """A parlay built from tracked bets (its legs are the TrackedBet rows whose parlay_id is this id).  The result is derived from
+    the legs' own grading: any loss loses it, every leg graded and at least one win wins it, pushes drop out.  payout_multiple is
+    optional: the book's real decimal payout (stake x multiple returned); empty = the product of each leg's market price."""
+    __tablename__ = "parlays"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String, nullable=True)
+    wager = Column(Float, default=0.0)
+    payout_multiple = Column(Float, nullable=True)
+    placed_at = Column(DateTime, default=datetime.utcnow)
+
 
 class LineupBatter(Base):
     """One confirmed starting batter for one game/side, in real batting
