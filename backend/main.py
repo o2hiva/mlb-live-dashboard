@@ -46,6 +46,7 @@ def _ensure_column(table: str, column: str, sql_type: str):
 
 _ensure_column("bet_tracker_settings", "min_bet", "FLOAT DEFAULT 5")
 _ensure_column("bet_tracker_settings", "model_weight", "FLOAT DEFAULT 0.3")
+_ensure_column("bet_tracker_settings", "max_bet", "FLOAT")
 _ensure_column("games", "game_datetime_utc", "VARCHAR")
 _ensure_column("games", "home_lineup_confirmed", "BOOLEAN DEFAULT FALSE")
 _ensure_column("games", "away_lineup_confirmed", "BOOLEAN DEFAULT FALSE")
@@ -2950,6 +2951,7 @@ def get_bet_tracker_settings(db: Session = Depends(get_db)):
         "kelly_percent": settings.kelly_percent,
         "min_bet": _min_bet_of(settings),
         "model_weight": _model_weight_of(settings),
+        "max_bet": getattr(settings, "max_bet", None),
         "kalshi_balance": settings.kalshi_balance,
         "westgate_balance": getattr(settings, "westgate_balance", 0.0) or 0.0,
         "market_book": getattr(settings, "market_book", None) or "kalshi",
@@ -2974,6 +2976,7 @@ class BetTrackerSettingsUpdate(BaseModel):
     kelly_percent: float | None = None
     min_bet: float | None = None
     model_weight: float | None = None
+    max_bet: float | None = None
     kalshi_balance: float | None = None
     westgate_balance: float | None = None
     market_book: str | None = None
@@ -3001,6 +3004,8 @@ def update_bet_tracker_settings(update: BetTrackerSettingsUpdate, db: Session = 
         settings.kelly_percent = update.kelly_percent
     if update.min_bet is not None and hasattr(settings, "min_bet"):
         settings.min_bet = max(0.0, update.min_bet)
+    if update.max_bet is not None and hasattr(settings, "max_bet"):
+        settings.max_bet = max(0.0, update.max_bet)       # 0 = not set (the page then falls back to 10% of bankroll)
     if update.model_weight is not None and hasattr(settings, "model_weight"):
         settings.model_weight = min(1.0, max(0.0, update.model_weight))
     if update.kalshi_balance is not None:
@@ -3031,6 +3036,7 @@ def update_bet_tracker_settings(update: BetTrackerSettingsUpdate, db: Session = 
         "kelly_percent": settings.kelly_percent,
         "min_bet": _min_bet_of(settings),
         "model_weight": _model_weight_of(settings),
+        "max_bet": getattr(settings, "max_bet", None),
         "kalshi_balance": settings.kalshi_balance,
         "westgate_balance": getattr(settings, "westgate_balance", 0.0) or 0.0,
         "market_book": getattr(settings, "market_book", None) or "kalshi",
