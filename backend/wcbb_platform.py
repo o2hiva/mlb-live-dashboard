@@ -774,6 +774,24 @@ def kalshi_quote(m):
     return None, False
 
 
+LADDER_MAX_GAP = 0.10                  # ladder rungs: bid/ask gap above this is not a price we would bet against
+
+
+def ladder_quote(m):
+    """Price of one ladder rung (spread / total / team total line), or None.  Stricter than kalshi_quote: a bid/ask midpoint is only a fair price when the
+    book is tight.  Wide books (a 20-cent gap) and stale last-trades gave 'edges' that were not tradable (you pay the ask, not the midpoint), and the
+    biggest model-vs-market gaps were concentrated in exactly those rungs, which is why the highest-edge bets underperformed."""
+    def f(k):
+        try:
+            return float(m.get(k))
+        except (TypeError, ValueError):
+            return 0.0
+    b, a = f("yes_bid_dollars"), f("yes_ask_dollars")
+    if 0 < b <= a < 1 and a - b <= LADDER_MAX_GAP:
+        return (b + a) / 2.0
+    return None
+
+
 def kalshi_event_date(event_ticker):
     """KXNCAAWBGAME-26NOV05TOWSUTAH -> date(2026, 11, 5), or None."""
     try:
@@ -869,7 +887,7 @@ def kalshi_parse_ladders(kind, markets):
         et = (m.get("event_ticker") or "")
         if "-" not in et:
             continue
-        price, soft = kalshi_quote(m)
+        price, soft = ladder_quote(m), False       # ladder rungs are used to find bets, so only tight, live books count (see ladder_quote)
         try:
             k = float(m.get("floor_strike"))
         except (TypeError, ValueError):
