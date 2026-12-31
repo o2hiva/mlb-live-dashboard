@@ -518,6 +518,7 @@ def tune_variant(games, variant, tune_season):
 
 
 SHIFT_MIN_N = 200
+EARLY_SD_SCALE = 1.15                  # sd multiplier for games where either team has played fewer than 8 games
 
 
 def situation(neutral, conf, min_gp):
@@ -1062,8 +1063,12 @@ def make_view(g, m, known, p, mk=None):
     if min(gp.values()) < 4:
         warns.append(f"early season: a team has only {min(gp.values())} games this season; the model leans on last season's carry-over")
     mkt = (mk or {}).get(g["id"])
+    # Live scorecard (2,300+ games): in a team's first 8 games the real spread of results is ~16-20% wider than the fitted sd (z sd 1.16 margin / 1.20 live),
+    # so the model was overconfident exactly there.  Widen the sd for those games; the page reads the same scale from "sd_scale".
+    scale = EARLY_SD_SCALE if min(gp.values()) < 8 else 1.0
+    p = {**p, "sd_margin": p["sd_margin"] * scale, "sd_total": p["sd_total"] * scale, "sd_team": p["sd_team"] * scale}
     rows, mlines = ladder_compare(ph, pa, (mkt or {}).get("lad"), p)
-    return {"id": g["id"], "home": g["home"]["name"], "away": g["away"]["name"], "kickoff": g.get("date"), "neutral": g["neutral"],
+    return {"id": g["id"], "sd_scale": scale, "home": g["home"]["name"], "away": g["away"]["name"], "kickoff": g.get("date"), "neutral": g["neutral"],
             "ph": ph, "pa": pa, "total": ph + pa, "margin": ph - pa, "home_win": win_p(ph, pa, p),
             "lines": lines_for(ph, pa, p), "market": mkt, "market_rows": rows, "market_lines": mlines, "warnings": warns}
 

@@ -1225,7 +1225,10 @@
     rerenderHits(gamePk);
   }
 
-  function kellyWagerAmount(modelProb, marketPct) {
+  // Sports where the model has been measured to lose to the market (Kalshi log loss, bet-tracker hit rates): the model weight is
+  // multiplied by this, so e.g. 30% x 0.35 = ~10% for men's/women's college basketball.  Everything else uses the Bankroll-tab weight as is.
+  const SPORT_WEIGHT_SCALE = { cbb: 0.35, wcbb: 0.35, cfb: 0.5, nfl: 0.5 };
+  function kellyWagerAmount(modelProb, marketPct, sport) {
     // f* = (p - m) / (1 - m) - the standard Kelly fraction for a fair
     // binary market priced at probability m (as opposed to decimal
     // betting odds), which is how Kalshi/Polymarket/NoVig quote prices.
@@ -1234,7 +1237,7 @@
     if (m <= 0 || m >= 1) return 0;
     const rawEdge = (modelProb - m) / (1 - m);
     if (!(rawEdge > 0)) return 0;
-    const edge = rawEdge * currentModelWeight;                  // same as sizing from market + weight x (model - market)
+    const edge = rawEdge * currentModelWeight * (SPORT_WEIGHT_SCALE[sport] || 1);                  // same as sizing from market + weight x (model - market)
     // Minimum-bet sizing: the Kelly fraction of a 1-point edge at a 50% market (0.01 / 0.5 = 0.02) bets exactly currentMinBet;
     // everything else scales in proportion to its own Kelly fraction, never below the minimum.
     // Sizing runs from the minimum bet (edge <= 2 points of Kelly fraction) up to the maximum bet (10% of bankroll) at a
@@ -4597,7 +4600,7 @@
     const yesPct = probNflDvpAtLeast(prop, mean, line) * 100;
     const noPct = 100 - yesPct;
     const modelProb = (state.yn === "yes" ? yesPct : noPct) / 100;
-    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market) : state.manualWager;
+    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market, "nfl") : state.manualWager;
     const profit = profitIfWon(wager, state.market);
     const qbEsc = (g.qb_name || "").replace(/'/g, "\\'");
     const trackArgs = `'${prop}','${g.qb_gsis_id}',this.checked,'${qbEsc}','${g.team}',${line},${modelProb},${state.market},${wager},${profit}`;
@@ -4621,7 +4624,7 @@
     const yesPct = probNflOverAtLeast(g.predicted_mean, line) * 100;
     const noPct = 100 - yesPct;
     const modelProb = (state.yn === "yes" ? yesPct : noPct) / 100;
-    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market) : state.manualWager;
+    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market, "nfl") : state.manualWager;
     const profit = profitIfWon(wager, state.market);
     const qbEsc = (g.qb_name || "").replace(/'/g, "\\'");
     const trackArgs = `'${g.team}',this.checked,'${qbEsc}',${line},${modelProb},${state.market},${wager},${profit}`;
@@ -4797,7 +4800,7 @@
     const noPct = 100 - yesPct;
     const modelPct = state.yn === "yes" ? yesPct : noPct;
     const modelProb = modelPct != null ? modelPct / 100 : null;
-    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market) : state.manualWager;
+    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market, "nfl") : state.manualWager;
     const profit = profitIfWon(wager, state.market);
     const marketVal = state.market != null ? state.market : "";
     const wagerHtml = state.useKelly
@@ -5068,7 +5071,7 @@
     const noPct = 100 - yesPct;
     const modelPct = state.yn === "yes" ? yesPct : noPct;
     const modelProb = modelPct != null ? modelPct / 100 : null;
-    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market) : state.manualWager;
+    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market, "nfl") : state.manualWager;
     const profit = profitIfWon(wager, state.market);
     const marketVal = state.market != null ? state.market : "";
     const wagerHtml = state.useKelly
@@ -5443,7 +5446,7 @@
     const noPct = 100 - yesPct;
     const modelPct = state.yn === "yes" ? yesPct : noPct;
     const modelProb = modelPct != null ? modelPct / 100 : null;
-    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market) : state.manualWager;
+    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market, "nfl") : state.manualWager;
     const profit = profitIfWon(wager, state.market);
     const marketVal = state.market != null ? state.market : "";
     const wagerHtml = state.useKelly
@@ -5500,7 +5503,7 @@
     const state = getNflRbAnytimeTdBetState(g.rb_gsis_id);
     const modelPct = state.yn === "yes" ? yesPct : noPct;
     const modelProb = modelPct != null ? modelPct / 100 : null;
-    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market) : state.manualWager;
+    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market, "nfl") : state.manualWager;
     const profit = profitIfWon(wager, state.market);
     const marketVal = state.market != null ? state.market : "";
     const wagerHtml = state.useKelly
@@ -7004,7 +7007,7 @@
     const mkt = state.market != null ? state.market : cfbKMoneyline(gameId, side);
     const modelProb = winPct != null ? winPct / 100 : null;
 
-    const wager = state.useKelly ? kellyWagerAmount(modelProb, mkt) : state.manualWager;
+    const wager = state.useKelly ? kellyWagerAmount(modelProb, mkt, "cfb") : state.manualWager;
     const profit = profitIfWon(wager, mkt, cfbKalshiFee && state.market == null);
     const marketVal = mkt != null ? mkt : "";
 
@@ -7145,7 +7148,7 @@
     const mkt = state.market != null ? state.market : cfbKSpread(gameId, side, spreadVal);
     const modelProb = coverPct != null ? coverPct / 100 : null;
 
-    const wager = state.useKelly ? kellyWagerAmount(modelProb, mkt) : state.manualWager;
+    const wager = state.useKelly ? kellyWagerAmount(modelProb, mkt, "cfb") : state.manualWager;
     const profit = profitIfWon(wager, mkt, cfbKalshiFee && state.market == null);
     const marketVal = mkt != null ? mkt : "";
 
@@ -7308,7 +7311,7 @@
     const noPct = 100 - yesPct;
     const modelPct = state.yn === "yes" ? yesPct : noPct;
     const modelProb = modelPct != null ? modelPct / 100 : null;
-    const wager = state.useKelly ? kellyWagerAmount(modelProb, mkt) : state.manualWager;
+    const wager = state.useKelly ? kellyWagerAmount(modelProb, mkt, "cfb") : state.manualWager;
     const profit = profitIfWon(wager, mkt, cfbKalshiFee && state.market == null);
     const marketVal = mkt != null ? mkt : "";
     const wagerHtml = state.useKelly
@@ -7382,7 +7385,7 @@
     const noPct = 100 - yesPct;
     const modelPct = state.yn === "yes" ? yesPct : noPct;
     const modelProb = modelPct != null ? modelPct / 100 : null;
-    const wager = state.useKelly ? kellyWagerAmount(modelProb, mkt) : state.manualWager;
+    const wager = state.useKelly ? kellyWagerAmount(modelProb, mkt, "cfb") : state.manualWager;
     const profit = profitIfWon(wager, mkt, cfbKalshiFee && state.market == null);
     const marketVal = mkt != null ? mkt : "";
     const wagerHtml = state.useKelly
@@ -8431,7 +8434,9 @@
 
   function cbbBetList(ev) {
     if (ev.ph == null) return [];
-    const sp = (cbbData && cbbData.spreads) || { sd_margin: 11.9, sd_total: 16.9, sd_team: 10.4 };
+    const sp0 = (cbbData && cbbData.spreads) || { sd_margin: 11.9, sd_total: 16.9, sd_team: 10.4 };
+    const sc = ev.sd_scale || 1;                          // early-season games get a wider spread (server: EARLY_SD_SCALE)
+    const sp = { sd_margin: sp0.sd_margin * sc, sd_total: sp0.sd_total * sc, sd_team: sp0.sd_team * sc };
     const out = [];
     out.push({ kind: "mlh", line: "", label: `${ev.home} to win`, p: ev.home_win, group: "Moneyline", mkt: ev.market ? ev.market.home : null });
     out.push({ kind: "mla", line: "", label: `${ev.away} to win`, p: 1 - ev.home_win, group: "Moneyline", mkt: ev.market ? ev.market.away : null });
@@ -8492,7 +8497,7 @@
     const st = getCbbState(key);
     const modelProb = st.yn === "yes" ? row.p : 1 - row.p;
     const market = st.market;
-    const wager = st.useKelly ? kellyWagerAmount(modelProb, market) : st.manualWager;
+    const wager = st.useKelly ? kellyWagerAmount(modelProb, market, "cbb") : st.manualWager;
     const profit = profitIfWon(wager, market);
     return { row, st, modelProb, market, wager, profit };
   }
@@ -8844,7 +8849,7 @@
     const st = getWcbbState(key);
     const modelProb = st.yn === "yes" ? row.p : 1 - row.p;
     const market = st.market;
-    const wager = st.useKelly ? kellyWagerAmount(modelProb, market) : st.manualWager;
+    const wager = st.useKelly ? kellyWagerAmount(modelProb, market, "wcbb") : st.manualWager;
     const profit = profitIfWon(wager, market);
     return { row, st, modelProb, market, wager, profit };
   }
@@ -12930,7 +12935,7 @@
     const state = getNflMoneylineBetState(gameId, side);
     const modelProb = winPct != null ? winPct / 100 : null;
 
-    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market) : state.manualWager;
+    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market, "nfl") : state.manualWager;
     const profit = profitIfWon(wager, state.market);
     const marketVal = state.market != null ? state.market : "";
 
@@ -12994,7 +12999,7 @@
     const noPct = 100 - yesPct;
     const modelPct = state.yn === "yes" ? yesPct : noPct;
     const modelProb = modelPct != null ? modelPct / 100 : null;
-    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market) : state.manualWager;
+    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market, "nfl") : state.manualWager;
     const profit = profitIfWon(wager, state.market);
     const marketVal = state.market != null ? state.market : "";
     const wagerHtml = state.useKelly
@@ -13060,7 +13065,7 @@
     const noPct = 100 - yesPct;
     const modelPct = state.yn === "yes" ? yesPct : noPct;
     const modelProb = modelPct != null ? modelPct / 100 : null;
-    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market) : state.manualWager;
+    const wager = state.useKelly ? kellyWagerAmount(modelProb, state.market, "nfl") : state.manualWager;
     const profit = profitIfWon(wager, state.market);
     const marketVal = state.market != null ? state.market : "";
     const wagerHtml = state.useKelly
