@@ -60,6 +60,7 @@ _ensure_column("bet_tracker_settings", "fanduel_balance", "FLOAT DEFAULT 0.0")
 _ensure_column("bet_tracker_settings", "draftkings_balance", "FLOAT DEFAULT 0.0")
 _ensure_column("tracked_bets", "bet_type", "VARCHAR DEFAULT 'hits'")
 _ensure_column("tracked_bets", "line", "FLOAT")
+_ensure_column("tracked_bets", "parlay_id", "INTEGER")
 _ensure_column("tracked_bets", "actual_value", "FLOAT")
 _ensure_column("tracked_bets", "external_player_id", "VARCHAR")
 _ensure_column("batter_season_stats", "hr", "INTEGER DEFAULT 0")
@@ -3121,6 +3122,108 @@ def untrack_bet(tracked_bet_id: int, db: Session = Depends(get_db)):
     return {"status": "removed"}
 
 
+# ---------------------------------------------------------------- parlays
+class ParlayCreate(BaseModel):
+    leg_ids: list[int]
+    wager: float
+    name: str | None = None
+    payout_multiple: float | None = None      # book's decimal payout (stake x this comes back); empty = product of the legs' market prices
+
+
+def _prob01(v):
+    """A stored probability as 0-1 (hand-entered bets used to be stored as a percent)."""
+    if v is None:
+        return None
+    return v / 100.0 if v > 1 else v
+
+
+def _parlay_view(p, legs):
+    """Parlay + its legs -> the dict the page shows.  Status comes from the legs' own grading."""
+    results = [l.result if l.resolved else None for l in legs]
+    if any(r == "loss" for r in results):
+        status = "loss"
+    elif any(r is None for r in results):
+        status = "pending"
+    elif any(r == "win" for r in results):
+        status = "win"
+    else:
+        status = "push"
+    counted = [l for l in legs if not (l.resolved and l.result == "push")] or legs     # a pushed leg drops out of the price
+    mult, model_p = 1.0, 1.0
+    for l in counted:
+        m = _prob01(l.market_probability)
+        mult *= (1.0 / m) if m and 0 < m < 1 else 1.0
+        mp = _prob01(l.model_probability)
+        model_p *= mp if mp is not None else 1.0
+    if p.payout_multiple and p.payout_multiple > 1:
+        mult = p.payout_multiple
+    wager = p.wager or 0.0
+    profit = round(wager * (mult - 1.0), 2)
+    return {
+        "id": p.id, "name": p.name, "wager": wager, "placed_at": p.placed_at.isoformat() if p.placed_at else None,
+        "payout_multiple": round(mult, 4), "payout_is_override": bool(p.payout_multiple and p.payout_multiple > 1),
+        "market_probability": round(100.0 / mult, 2) if mult > 0 else None,
+        "model_probability": round(model_p, 4), "potential_profit": profit,
+        "status": status,
+        "profit_loss": (profit if status == "win" else (-wager if status == "loss" else (0.0 if status == "push" else None))),
+        "legs": [{"id": l.id, "name": l.batter_name, "yn": l.yn, "line": l.line, "bet_type": l.bet_type,
+                  "market_probability": l.market_probability, "model_probability": l.model_probability,
+                  "resolved": bool(l.resolved), "result": l.result, "actual_value": l.actual_value} for l in legs],
+    }
+
+
+@app.post("/api/bet-tracker/parlay")
+def create_parlay(body: ParlayCreate, db: Session = Depends(get_db)):
+    """Builds a parlay from already-tracked bets.  The legs stop showing as single bets and are graded exactly as before."""
+    from models_db import TrackedBet, Parlay
+    ids = list(dict.fromkeys(body.leg_ids))
+    if len(ids) < 2:
+        raise HTTPException(status_code=400, detail="a parlay needs at least 2 legs")
+    legs = db.query(TrackedBet).filter(TrackedBet.id.in_(ids)).all()
+    if len(legs) != len(ids):
+        raise HTTPException(status_code=404, detail="one or more bets were not found")
+    for l in legs:
+        if getattr(l, "parlay_id", None):
+            raise HTTPException(status_code=400, detail=f"'{l.batter_name}' is already in a parlay")
+        m = _prob01(l.market_probability)
+        if not (m and 0 < m < 1):
+            raise HTTPException(status_code=400, detail=f"'{l.batter_name}' has no market price, so it cannot be priced in a parlay")
+    p = Parlay(name=(body.name or "").strip() or None, wager=max(0.0, body.wager),
+               payout_multiple=(body.payout_multiple if body.payout_multiple and body.payout_multiple > 1 else None))
+    db.add(p)
+    db.flush()
+    for l in legs:
+        l.parlay_id = p.id
+    db.commit()
+    return _parlay_view(p, legs)
+
+
+@app.get("/api/bet-tracker/parlays")
+def list_parlays(db: Session = Depends(get_db)):
+    from models_db import TrackedBet, Parlay
+    out = []
+    for p in db.query(Parlay).order_by(Parlay.placed_at.desc()).all():
+        legs = db.query(TrackedBet).filter(TrackedBet.parlay_id == p.id).order_by(TrackedBet.id).all()
+        out.append(_parlay_view(p, legs))
+    return out
+
+
+@app.delete("/api/bet-tracker/parlay/{parlay_id}")
+def delete_parlay(parlay_id: int, delete_legs: bool = False, db: Session = Depends(get_db)):
+    """Removes the parlay.  Its legs go back to being ordinary single bets (or are deleted too with delete_legs=true)."""
+    from models_db import TrackedBet, Parlay
+    p = db.get(Parlay, parlay_id)
+    if p is not None:
+        for l in db.query(TrackedBet).filter(TrackedBet.parlay_id == parlay_id).all():
+            if delete_legs:
+                db.delete(l)
+            else:
+                l.parlay_id = None
+        db.delete(p)
+        db.commit()
+    return {"status": "removed"}
+
+
 @app.post("/api/admin/manual-resolve-bet/{tracked_bet_id}")
 def manual_resolve_bet(tracked_bet_id: int, result: str, actual_value: float | None = None, db: Session = Depends(get_db)):
     """
@@ -3198,6 +3301,7 @@ def list_tracked_bets(db: Session = Depends(get_db)):
             "batter_name": r.batter_name,
             "team_side": r.team_side,
             "external_player_id": r.external_player_id,
+            "parlay_id": getattr(r, "parlay_id", None),
             "matchup": f"{game.away_team} @ {game.home_team}" if game else (r.team_side if ((r.bet_type or "").startswith("nba_") or (r.bet_type or "").startswith("nhl_") or (r.bet_type or "").startswith("tennis_") or (r.bet_type or "").startswith("bl_") or (r.bet_type or "").startswith("efl_") or (r.bet_type or "").startswith("j1_") or (r.bet_type or "").startswith("sa_") or (r.bet_type or "").startswith("epl_") or (r.bet_type or "").startswith("laliga_") or (r.bet_type or "").startswith("aleague_") or (r.bet_type or "").startswith("cbb_") or (r.bet_type or "").startswith("wcbb_") or (r.bet_type or "").startswith("cl_") or (r.bet_type or "").startswith("manual")) and r.team_side else "Unknown matchup"),
             "game_date": game.game_date if game else None,
             "hits_threshold": r.hits_threshold,
